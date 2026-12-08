@@ -1,0 +1,13 @@
+services:
+  assistant:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SPLUNK_MODE: ${SPLUNK_MODE:-demo}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
