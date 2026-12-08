@@ -27,16 +27,21 @@ class ArenaError(RuntimeError):
     pass
 
 
+def _post(url: str, body: dict, headers: dict, timeout: float) -> str:
+    """One chat completion; returns the message text."""
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
+        response = client.post(url, json=body, headers=headers)
+    response.raise_for_status()
+    return response.json()['choices'][0]['message']['content'] or ''
+
+
 def _chat(settings: Settings, model: str, system: str, payload: dict, schema: type[BaseModel]):
     headers = {'Authorization': f'Bearer {settings.llm_api_key.get_secret_value()}'} if settings.llm_api_key else {}
     body = {'model': model, 'temperature': 0, 'max_tokens': 800,
             'messages': [{'role': 'system', 'content': system},
                          {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]}
     try:
-        with httpx.Client(timeout=settings.llm_timeout_seconds, trust_env=False) as client:
-            response = client.post(settings.llm_base_url.rstrip('/') + '/chat/completions', json=body, headers=headers)
-        response.raise_for_status()
-        text = response.json()['choices'][0]['message']['content'] or ''
+        text = _post(settings.llm_base_url.rstrip('/') + '/chat/completions', body, headers, settings.llm_timeout_seconds)
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
         raise ArenaError('The language model did not answer.') from exc
     text = re.sub(r'<think>.*?</think>', '', text, flags=re.S).strip()

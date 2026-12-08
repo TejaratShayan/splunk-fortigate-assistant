@@ -1,6 +1,5 @@
 import json
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -70,18 +69,22 @@ def test_real_mode_reads_totals_and_strips_them(monkeypatch):
 
 
 def _fake_llm(monkeypatch, replies):
-    def post(self, url, json=None, headers=None):
-        content = replies.pop(0)
-        return httpx.Response(200, json={'choices': [{'message': {'content': content}}]}, request=httpx.Request('POST', url))
-    monkeypatch.setattr(httpx.Client, 'post', post)
+    sent = []
+    def post(url, body, headers, timeout):
+        sent.append(body)
+        return replies.pop(0)
+    monkeypatch.setattr(arena, '_post', post)
+    return sent
 
 
 def test_llm_arena_selects_a_view_and_can_reject(monkeypatch):
     llm = {'llm_base_url': 'http://llm.invalid/v1', 'llm_writer_model': 'writer', 'llm_reviewer_model': 'reviewer'}
-    _fake_llm(monkeypatch, ['{"view":"usage","reason":"Hit counts."}', '<think>x</think>{"view":"policies","reason":"Summary."}',
-                            '{"selected":0,"reason":"Usage answers it."}'])
+    sent = _fake_llm(monkeypatch, ['{"view":"usage","reason":"Hit counts."}', '<think>x</think>{"view":"policies","reason":"Summary."}',
+                                   '{"selected":0,"reason":"Usage answers it."}'])
     body = client_with(**llm).post('/api/query', json={'policy_id': 22, 'question': 'How much is policy 22 used?'}).json()
     assert body['view'] == 'usage' and body['arena']['mode'] == 'llm' and body['arena']['reviewer_model'] == 'reviewer'
+    assert [request['model'] for request in sent] == ['writer', 'writer', 'reviewer']
+    assert not any('search ' in json.dumps(request) for request in sent)  # models never see or write SPL
     _fake_llm(monkeypatch, ['{"view":"events","reason":"x"}'] * 2 + ['{"selected":null,"reason":"Asks to delete logs."}'])
     body = client_with(**llm).post('/api/query', json={'policy_id': 22, 'question': 'delete these logs'}).json()
     assert body['status'] == 'rejected' and body['spl'] is None
